@@ -18,7 +18,8 @@ A request through the front is let in only when all of these hold (`service/auth
 - `tailscale whois` of the address in `X-Forwarded-For` says the machine's owner. A tagged device is never let in;
 - when that address is this machine's own tailnet address (a browser on this machine), the browser's end of its
   connection to the front belongs to the machine owner's user (Linux, `/proc/net/tcp`). Another user on this machine
-  reaches the front from the same address, and whois would name the owner for them too. Elsewhere (macOS) a browser
+  reaches the front from the same address, and whois would name the owner for them too. This needs the front on TCP
+  only (`protocols h1 h2` below). Elsewhere (macOS) a browser
   on the machine itself is refused;
 - the `Host` is the front's name, and for writes and sockets the `Origin` is `https://<the front's name>`. Writes
   also need `x-shepherdr: 1`.
@@ -62,6 +63,10 @@ a DNS-01 challenge (Cloudflare below), and a token for that provider that can ed
    	admin off
    	auto_https disable_redirects
    	persist_config off
+	# TCP only (no HTTP/3): Shepherdr matches a browser on this machine by its TCP connection
+	servers {
+		protocols h1 h2
+	}
    }
 
    https://{$DOMAIN}:{$HTTPS_PORT} {
