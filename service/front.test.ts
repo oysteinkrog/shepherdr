@@ -34,12 +34,21 @@ describe("front.json", () => {
 describe("loginOf", () => {
   const said = (o: unknown, ok = true) => async () => ({ ok, out: JSON.stringify(o) });
   test("a person's device: their login", async () =>
-    expect(await loginOf("100.64.0.21", said({ Node: { Tags: [] }, UserProfile: { LoginName: "me@example.com" } }))).toBe("me@example.com"));
+    expect(await loginOf("100.64.0.21", false, said({ Node: { Tags: [] }, UserProfile: { LoginName: "me@example.com" } }))).toBe("me@example.com"));
   test("a tagged device: nobody", async () =>
-    expect(await loginOf("100.64.0.22", said({ Node: { Tags: ["tag:server"] }, UserProfile: { LoginName: "tagged-devices" } }))).toBeNull());
+    expect(await loginOf("100.64.0.22", false, said({ Node: { Tags: ["tag:server"] }, UserProfile: { LoginName: "tagged-devices" } }))).toBeNull());
   test("no answer, or no address: nobody", async () => {
-    expect(await loginOf("100.64.0.23", said({}, false))).toBeNull();
-    expect(await loginOf(null, said({ UserProfile: { LoginName: "me@example.com" } }))).toBeNull();
-    expect(await loginOf("100.64.0.24;id", said({ UserProfile: { LoginName: "me@example.com" } }))).toBeNull();
+    expect(await loginOf("100.64.0.23", false, said({}, false))).toBeNull();
+    expect(await loginOf(null, false, said({ UserProfile: { LoginName: "me@example.com" } }))).toBeNull();
+    expect(await loginOf("100.64.0.24;id", false, said({ UserProfile: { LoginName: "me@example.com" } }))).toBeNull();
+  });
+  test("kept 10 s, but a fresh ask always asks", async () => {
+    let asked = 0;
+    const w = async () => { asked++; return { ok: true, out: JSON.stringify({ UserProfile: { LoginName: asked === 1 ? "me@example.com" : "other@example.com" } }) }; };
+    expect(await loginOf("100.64.0.25", false, w)).toBe("me@example.com");
+    expect(await loginOf("100.64.0.25", false, w)).toBe("me@example.com");
+    expect(asked).toBe(1);
+    expect(await loginOf("100.64.0.25", true, w)).toBe("other@example.com");
+    expect(asked).toBe(2);
   });
 });

@@ -60,11 +60,12 @@ export const frontOrigin = (f: Front) => `https://${f.name}`;
 export const frontLink = (f: Front) => `${frontOrigin(f)}${MOUNT}/`;
 
 /** The login of the tailnet user a front's request came from: `tailscale whois` of the address the front forwarded.
- *  A tagged device has no user login; no answer: null. Kept a minute. */
-export async function loginOf(ip: string | null, whois = whoisCmd): Promise<string | null> {
+ *  A tagged device has no user login; no answer: null. Kept 10 s, so a page's many requests don't each ask; fresh: always
+ *  asked (a socket, which can stay open long after). */
+export async function loginOf(ip: string | null, fresh = false, whois = whoisCmd): Promise<string | null> {
   if (!ip || !/^[0-9a-f.:]{2,45}$/i.test(ip)) return null;
   const hit = logins.get(ip);
-  if (hit && Date.now() - hit.at < 60_000) return hit.login;
+  if (!fresh && hit && Date.now() - hit.at < 10_000) return hit.login;
   const r = await whois(ip);
   let login: string | null = null;
   try {

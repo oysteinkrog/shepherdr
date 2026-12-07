@@ -200,6 +200,13 @@ describe("through a trusted HTTPS front (front.ts)", () => {
   });
   test("tailscale serve still works beside a front", () =>
     expect(gate(tailnet(), gf, false, true)).toMatchObject({ ok: true, via: "tailnet" }));
+  test("a request from this machine's own tailnet address (another user here) or with no address is refused", () => {
+    const gs: Gate = { ...gf, selfIps: ["100.64.0.9", "fd7a:115c:a1e0::9"] };
+    expect(gate(front({ headers: { "x-forwarded-for": "100.64.0.9" } }), gs, false, true, false, OWNER)).toMatchObject({ ok: false, status: 403, why: "not from another device" });
+    expect(gate(front({ headers: { "x-forwarded-for": "fd7a:115c:a1e0::9" } }), gs, false, true, false, OWNER)).toMatchObject({ ok: false, status: 403 });
+    expect(gate(front({ headers: { "x-forwarded-for": "" } }), gs, false, true, false, OWNER)).toMatchObject({ ok: false, status: 403 });
+    expect(gate(front(), gs, false, true, false, OWNER)).toMatchObject({ ok: true });
+  });
   test("a request with the front's header is never a local caller", () =>
     expect(localCaller(local({ "x-shepherdr-front": SECRET }), 7788)).toBe(false));
 });
