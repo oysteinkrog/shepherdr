@@ -138,3 +138,68 @@ describe("health's id only to this machine's callers (GitHub #635)", () => {
   test("not a browser page", () => expect(localCaller(local({ origin: "http://127.0.0.1:7788" }), 7788)).toBe(false));
   test("not by another port", () => expect(localCaller(local(), 7790)).toBe(false));
 });
+
+describe("through a trusted HTTPS front (front.ts)", () => {
+  const SECRET = "f".repeat(64);
+  const gf: Gate = { ...g, front: { name: "box.example.com:7789", secret: SECRET } };
+  const front = (init: { method?: string; headers?: Record<string, string> } = {}) =>
+    new Request("http://box.example.com:7789/shepherdr/api/me", {
+      method: init.method ?? "GET",
+      headers: { host: "box.example.com:7789", "x-shepherdr-front": SECRET, "x-forwarded-for": "100.64.0.5", ...init.headers },
+    });
+  const write = (headers: Record<string, string> = {}) =>
+    front({ method: "POST", headers: { origin: "https://box.example.com:7789", "x-shepherdr": "1", ...headers } });
+  const OWNER = "me@example.com";
+
+  test("the owner reads and writes", () => {
+    expect(gate(front(), gf, false, true, false, OWNER)).toMatchObject({ ok: true, who: OWNER, via: "tailnet" });
+    expect(gate(write(), gf, false, true, false, OWNER)).toMatchObject({ ok: true });
+  });
+  test("someone else on the tailnet is refused", () =>
+    expect(gate(front(), gf, false, true, false, "other@example.com")).toMatchObject({ ok: false, status: 403 }));
+  test("an address whois can't name (a tagged device, no answer) is refused", () =>
+    expect(gate(front(), gf, false, true, false, null)).toMatchObject({ ok: false, status: 403 }));
+  test("another host name is refused, also the tailnet name and the port left out", () => {
+    for (const host of ["evil.example", "box.tailnet.example", "box.example.com", "box.example.com:443", "127.0.0.1:7788"])
+      expect(gate(front({ headers: { host } }), gf, false, true, false, OWNER)).toMatchObject({ ok: false, status: 421 });
+  });
+  test("a write needs the front's own origin and the header", () => {
+    for (const origin of ["https://evil.example", "https://box.example.com", "http://box.example.com:7789", "https://box.tailnet.example"])
+      expect(gate(write({ origin }), gf, false, true, false, OWNER)).toMatchObject({ ok: false, status: 403 });
+    const noHeader = front({ method: "POST", headers: { origin: "https://box.example.com:7789" } });
+    expect(gate(noHeader, gf, false, true, false, OWNER)).toMatchObject({ ok: false, status: 403, why: "missing x-shepherdr" });
+    const noOrigin = front({ method: "POST", headers: { "x-shepherdr": "1" } });
+    expect(gate(noOrigin, gf, false, true, false, OWNER)).toMatchObject({ ok: false, status: 403 });
+  });
+  test("a socket needs the front's origin", () => {
+    expect(gate(front({ headers: { origin: "https://evil.example" } }), gf, true, true, false, OWNER)).toMatchObject({ ok: false, status: 403 });
+    expect(gate(front({ headers: { origin: "https://box.example.com:7789" } }), gf, true, true, false, OWNER)).toMatchObject({ ok: true });
+  });
+  test("a wrong or empty secret is refused, and never falls back to another way in", () => {
+    for (const said of ["", "nope", SECRET.slice(1), SECRET + "0", "F".repeat(64)])
+      expect(gate(front({ headers: { "x-shepherdr-front": said } }), gf, false, true, false, OWNER)).toMatchObject({ ok: false, status: 403 });
+    // a client's guess plus a Tailscale login header: the front's way is still the only one tried
+    const faked = front({ headers: { "x-shepherdr-front": "guess", "tailscale-user-login": OWNER, host: "box.tailnet.example" } });
+    expect(gate(faked, gf, false, true, false, OWNER)).toMatchObject({ ok: false, status: 403, why: "not from the HTTPS front" });
+    // the right secret with a local token: still only the front's rules (wrong host here)
+    const both = front({ headers: { host: "127.0.0.1:7788", authorization: "Bearer secret-token" } });
+    expect(gate(both, gf, false, true, false, OWNER)).toMatchObject({ ok: false, status: 421 });
+  });
+  test("the secret header on a machine with no front is refused", () => {
+    expect(gate(front(), g, false, true, false, OWNER)).toMatchObject({ ok: false, status: 403 });
+    expect(gate(front(), { ...gf, front: null }, false, true, false, OWNER)).toMatchObject({ ok: false, status: 403 });
+    expect(gate(front(), { ...gf, front: { name: "box.example.com:7789", secret: "" } }, false, true, false, OWNER)).toMatchObject({ ok: false, status: 403 });
+  });
+  test("a connection another user on this machine opened is refused, even with the secret", () =>
+    expect(gate(front(), gf, false, false, false, OWNER)).toMatchObject({ ok: false, status: 403 }));
+  test("without Tailscale (or with Funnel on) nobody gets in", () =>
+    expect(gate(front(), { ...gf, owner: null }, false, true, false, null)).toMatchObject({ ok: false, status: 503 }));
+  test("plain loopback with no token is still refused, and the token still works", () => {
+    expect(gate(local(), gf)).toMatchObject({ ok: false, status: 401 });
+    expect(gate(local({ authorization: "Bearer secret-token" }), gf)).toMatchObject({ ok: true, via: "local" });
+  });
+  test("tailscale serve still works beside a front", () =>
+    expect(gate(tailnet(), gf, false, true)).toMatchObject({ ok: true, via: "tailnet" }));
+  test("a request with the front's header is never a local caller", () =>
+    expect(localCaller(local({ "x-shepherdr-front": SECRET }), 7788)).toBe(false));
+});

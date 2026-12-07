@@ -12,10 +12,11 @@ import { join, normalize } from "node:path";
 import { randomBytes } from "node:crypto";
 import { DATA, SOCK, TOKEN, PORT, HOME, ensureData, settingsFile, where } from "./paths.ts";
 import { holdLock } from "./lock.ts";
-import { gate, localCaller, type Gate } from "./auth.ts";
+import { gate, localCaller, same, type Gate } from "./auth.ts";
 import { refusedWhy, trustedPeer } from "./peer.ts";
 import { whoami, share, served, unshare, restoreShare, httpsPort, webLink, webOrigin, deviceOf, forwardedFrom, HTTPS_PORT_FILE, type Me } from "./tailscale.ts";
 import { qrFile } from "./qr.ts";
+import { FRONT_HEADER, readFront, frontLink, frontOrigin, loginOf } from "./front.ts";
 import { Hub } from "./hub.ts";
 import { Store } from "./store.ts";
 import { Host } from "./host.ts";
@@ -120,14 +121,16 @@ await Promise.race([host.start(), Bun.sleep(10_000)]);
 const store = new Store(hub, host);
 new Sync(hub, host).start();
 let me: Me | null = await whoami();
-const g: Gate = { owner: me?.login ?? null, dns: me?.dns ?? null, port: PORT, token };
+// a trusted HTTPS front (front.ts: <DATA>/front.json), looked at again with the rest of the tailnet
+const g: Gate = { owner: me?.login ?? null, dns: me?.dns ?? null, port: PORT, token, front: readFront(DATA) };
 // the 403 reason last logged for a Mac that can't see who connected (peer.ts refusedWhy), said once
 let saidPeer = "";
 // the tailnet HTTPS port the web app is shared on (tailscale.ts httpsPort: 443 unless this machine set another),
 // looked at again with the rest of the tailnet; ownLink: this machine's own link on it
 let hp = httpsPort();
 g.httpsPort = hp;
-const ownLink = () => (me ? webLink(me.dns, hp) : null);
+// with an HTTPS front, its link: tailscale serve may not work on this tailnet (Headscale)
+const ownLink = () => (g.front ? frontLink(g.front) : me ? webLink(me.dns, hp) : null);
 const live = new Live(hub, store, () => me, VERSION, ownLink);
 const compat = new Compat();
 const model = new Model(hub, live);
@@ -136,7 +139,7 @@ live.compat = compat;
 compat.reader = (a) => live.chats?.reader(a) ?? null;
 // the chat scrolled to its top: the page before (as the window's loadEarlier)
 (compat as any).earlier = (a: string) => live.chats?.earlier(a);
-const push = new Push(() => (me ? webOrigin(me.dns, hp) : "https://herdr.dev"));
+const push = new Push(() => (g.front ? frontOrigin(g.front) : me ? webOrigin(me.dns, hp) : "https://herdr.dev"));
 // only the machine that serves the web app sends push alerts (its pages subscribed there): never two of one alert
 const pushSend = push.send.bind(push);
 push.send = ((a: any) => (host.serving() ? pushSend(a) : Promise.resolve())) as typeof push.send;
@@ -371,6 +374,7 @@ async function tailnet() {
   g.owner = me?.login ?? null;
   g.dns = me?.dns ?? null;
   g.httpsPort = hp = httpsPort();
+  g.front = readFront(DATA);
   const on = webOn(), serving = host.serving();
   const own = ownLink();
   host.link = own;
@@ -382,7 +386,11 @@ async function tailnet() {
   if (me && on && serving) {
     const s = await served(me.dns);
     if (s.funnel) { why = "Funnel is on for this machine: the web app stays off until it's off"; g.owner = null; }
-    else why = shareWhy = await share(me.dns, PORT, hp);
+    else {
+      shareWhy = await share(me.dns, PORT, hp);
+      // the front serves it: a share tailscale refuses (no certificates on Headscale) doesn't stop the web app
+      why = g.front ? null : shareWhy;
+    }
   } else if (me && (!on || !serving) && wasOn !== false) {
     await unshare(me.dns, PORT);
     // moved away: what the move here set aside is shared again (shepherdr web serve-from --take-link)
@@ -705,18 +713,21 @@ const server = Bun.serve<{ who: string }>({
     if (path === "/api/health") return json({ ok: true, app: "shepherdr", ...(localCaller(req, PORT) ? { id: SERVICE_ID, calls: callsOn() } : {}), version: VERSION, core: hub.up, jobs: jobs.on && hub.up, serving: host.serving(), host: host.hubName() ?? null, reachable: host.reachable(),
       // the other machines this service ticks (Serve from: the host the ones with no service of their own)
       ticks: jobs.on ? host.tickOn() : [] });
+    // through tailscale serve or the HTTPS front (front.ts); the gate checks which, and who
+    const viaTailnet = req.headers.has("tailscale-user-login") || req.headers.has(FRONT_HEADER);
     // the Web add-on switched off: nothing for the tailnet (this machine's own callers still get the API)
-    if (req.headers.has("tailscale-user-login") && !webOn()) return new Response("Shepherdr's web app is off (Shepherdr settings › Window › Add-ons).", { status: 404 });
+    if (viaTailnet && !webOn()) return new Response("Shepherdr's web app is off (Shepherdr settings › Window › Add-ons).", { status: 404 });
     // another machine serves it now (Serve from): a page that still comes here goes there
-    if (req.headers.has("tailscale-user-login") && !host.serving()) {
+    if (viaTailnet && !host.serving()) {
       const there = host.hostLink();
       return there ? Response.redirect(there, 302) : new Response("Shepherdr's web app is served from another machine now.", { status: 404 });
     }
     const socket = path === "/api/ws" || path === "/api/terminal" || path === "/api/browser" || path === "/api/voice";
-    const viaTailnet = req.headers.has("tailscale-user-login");
     // the glance feed (SHEP-246) is read by the phone's own app: checked as a write (its origin, x-shepherdr: 1)
     const native = path === "/api/glance" && url.searchParams.get("native") === "1";
-    const pass = gate(req, g, socket, viaTailnet && trustedPeer(srv.requestIP(req)?.port, PORT), path === "/api/glance");
+    // the front's caller: who whois says the forwarded address belongs to (only asked when the front's secret came)
+    const frontLogin = g.front && same(req.headers.get(FRONT_HEADER) ?? "", g.front.secret) ? await loginOf(forwardedFrom(req)) : null;
+    const pass = gate(req, g, socket, viaTailnet && trustedPeer(srv.requestIP(req)?.port, PORT), path === "/api/glance", frontLogin);
     if (!pass.ok) {
       const why = refusedWhy(pass.why);
       if (why !== pass.why && why !== saidPeer) console.error(`web: ${(saidPeer = why)}`);
