@@ -200,9 +200,11 @@ describe("through a trusted HTTPS front (front.ts)", () => {
   });
   test("tailscale serve still works beside a front", () =>
     expect(gate(tailnet(), gf, false, true)).toMatchObject({ ok: true, via: "tailnet" }));
-  test("a request from this machine's own tailnet address (another user here) or with no address is refused", () => {
+  test("from this machine's own tailnet address only the owner's own connection gets in; no address: refused", () => {
     const gs: Gate = { ...gf, selfIps: ["100.64.0.9", "fd7a:115c:a1e0::9"] };
-    expect(gate(front({ headers: { "x-forwarded-for": "100.64.0.9" } }), gs, false, true, false, OWNER)).toMatchObject({ ok: false, status: 403, why: "not from another device" });
+    expect(gate(front({ headers: { "x-forwarded-for": "100.64.0.9" } }), gs, false, true, false, OWNER)).toMatchObject({ ok: false, status: 403, why: "not this machine's owner" });
+    // the owner's own browser on this machine (its connection to the front is the owner's)
+    expect(gate(front({ headers: { "x-forwarded-for": "100.64.0.9" } }), gs, false, true, false, OWNER, true)).toMatchObject({ ok: true });
     expect(gate(front({ headers: { "x-forwarded-for": "fd7a:115c:a1e0::9" } }), gs, false, true, false, OWNER)).toMatchObject({ ok: false, status: 403 });
     expect(gate(front({ headers: { "x-forwarded-for": "" } }), gs, false, true, false, OWNER)).toMatchObject({ ok: false, status: 403 });
     expect(gate(front(), gs, false, true, false, OWNER)).toMatchObject({ ok: true });

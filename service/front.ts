@@ -31,6 +31,8 @@ async function whoisCmd(ip: string): Promise<Ran> {
 }
 
 export const FRONT_HEADER = "x-shepherdr-front";
+/** The client's own port on its connection to the front (the front sets it, replacing any copy the client sent). */
+export const CLIENT_PORT_HEADER = "x-shepherdr-client-port";
 
 export type Front = { name: string; secret: string };
 
@@ -57,6 +59,28 @@ export function readFront(dir: string): Front | null {
 }
 
 export const frontOrigin = (f: Front) => `https://${f.name}`;
+/** The port the front listens on: its name's (Caddy binds the same one), 443 when the name has none. */
+export const frontPort = (f: Front) => Number(f.name.split(":")[1] ?? 443);
+
+/** /proc/net/tcp's way of writing an IPv4 address and port: the address's bytes in host (little-endian) order. */
+const procAddr = (ip: string, port: number) =>
+  ip.split(".").map((b) => Number(b).toString(16).toUpperCase().padStart(2, "0")).reverse().join("") + ":" + port.toString(16).toUpperCase().padStart(4, "0");
+
+/** Linux: the uid owning the client side of the established connection ip:clientPort -> ip:frontPort (a browser on
+ *  this machine opening the front on the machine's own tailnet address), or null (none, more than one, not Linux,
+ *  not IPv4). */
+export function selfClientUid(ip: string, clientPort: number, port: number, table = "/proc/net/tcp"): number | null {
+  if (process.platform !== "linux" && table === "/proc/net/tcp") return null;
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip) || !(clientPort > 0 && clientPort < 65536) || !(port > 0 && port < 65536)) return null;
+  let text = "";
+  try { text = readFileSync(table, "utf8"); } catch { return null; }
+  const from = procAddr(ip, clientPort), to = procAddr(ip, port), uids = new Set<number>();
+  for (const line of text.split("\n").slice(1)) {
+    const f = line.trim().split(/\s+/);
+    if (f.length >= 8 && f[3] === "01" && f[1] === from && f[2] === to) uids.add(Number(f[7]));
+  }
+  return uids.size === 1 ? [...uids][0] : null;
+}
 export const frontLink = (f: Front) => `${frontOrigin(f)}${MOUNT}/`;
 
 /** The login of the tailnet user a front's request came from: `tailscale whois` of the address the front forwarded.

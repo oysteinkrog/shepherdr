@@ -16,7 +16,7 @@ import { gate, localCaller, same, type Gate } from "./auth.ts";
 import { refusedWhy, trustedPeer } from "./peer.ts";
 import { whoami, share, served, unshare, restoreShare, httpsPort, webLink, webOrigin, deviceOf, forwardedFrom, HTTPS_PORT_FILE, type Me } from "./tailscale.ts";
 import { qrFile } from "./qr.ts";
-import { FRONT_HEADER, readFront, frontLink, frontOrigin, loginOf } from "./front.ts";
+import { FRONT_HEADER, CLIENT_PORT_HEADER, readFront, frontLink, frontOrigin, frontPort, loginOf, selfClientUid } from "./front.ts";
 import { Hub } from "./hub.ts";
 import { Store } from "./store.ts";
 import { Host } from "./host.ts";
@@ -728,8 +728,14 @@ const server = Bun.serve<{ who: string }>({
     // the glance feed (SHEP-246) is read by the phone's own app: checked as a write (its origin, x-shepherdr: 1)
     const native = path === "/api/glance" && url.searchParams.get("native") === "1";
     // the front's caller: who whois says the forwarded address belongs to (only asked when the front's secret came)
-    const frontLogin = g.front && same(req.headers.get(FRONT_HEADER) ?? "", g.front.secret) ? await loginOf(forwardedFrom(req), socket) : null;
-    const pass = gate(req, g, socket, viaTailnet && trustedPeer(srv.requestIP(req)?.port, PORT), path === "/api/glance", frontLogin);
+    const fromFront = !!g.front && same(req.headers.get(FRONT_HEADER) ?? "", g.front.secret);
+    const frontLogin = fromFront ? await loginOf(forwardedFrom(req), socket) : null;
+    // a browser on this machine through the front: only when its own connection is the owner's (another user here
+    // reaches the same tailnet address)
+    const fromIp = forwardedFrom(req) ?? "";
+    const frontSelfOwned = fromFront && (g.selfIps ?? []).includes(fromIp) &&
+      selfClientUid(fromIp, Number(req.headers.get(CLIENT_PORT_HEADER)), frontPort(g.front!)) === process.getuid?.();
+    const pass = gate(req, g, socket, viaTailnet && trustedPeer(srv.requestIP(req)?.port, PORT), path === "/api/glance", frontLogin, frontSelfOwned);
     if (!pass.ok) {
       const why = refusedWhy(pass.why);
       if (why !== pass.why && why !== saidPeer) console.error(`web: ${(saidPeer = why)}`);
