@@ -42,8 +42,9 @@ function pageFile(req: Request, socket: boolean) {
 // asWrite: a GET checked as a write (the glance feed, SHEP-246: its stream with native=1 quiets that device's web push):
 // the origin and x-shepherdr: 1
 // frontLogin: for a request with the front's header, the tailnet login `tailscale whois` gave for the address the front
-// forwarded (main.ts looks it up), or null
-export function gate(req: Request, g: Gate, socket = false, peerTrusted = false, asWrite = false, frontLogin: string | null = null): Pass {
+// forwarded (main.ts looks it up), or null; frontSelfOwned: that address is this machine's own and the client's side of
+// its connection to the front belongs to this machine's owner (front.ts selfClientUid)
+export function gate(req: Request, g: Gate, socket = false, peerTrusted = false, asWrite = false, frontLogin: string | null = null, frontSelfOwned = false): Pass {
   const h = req.headers;
   const host = (h.get("host") ?? "").toLowerCase();
   const login = h.get("tailscale-user-login");
@@ -59,9 +60,10 @@ export function gate(req: Request, g: Gate, socket = false, peerTrusted = false,
     if (!peerTrusted) return { ok: false, status: 403, why: "not from the HTTPS front" };
     if (!g.owner) return { ok: false, status: 503, why: "Tailscale isn't running here" };
     // another user on this machine can reach the front on the tailnet address too, and whois names the owner for it:
-    // this machine's own browsers use the window or tailscale serve
+    // from this machine, only a connection the owner's own process opened
     const from = h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "";
-    if (!from || (g.selfIps ?? []).includes(from)) return { ok: false, status: 403, why: "not from another device" };
+    if (!from) return { ok: false, status: 403, why: "not from the HTTPS front" };
+    if ((g.selfIps ?? []).includes(from) && !frontSelfOwned) return { ok: false, status: 403, why: "not this machine's owner" };
     if (frontLogin !== g.owner) return { ok: false, status: 403, why: "only this machine's owner" };
     if (host !== f.name) return { ok: false, status: 421, why: "wrong host" };
     if (write) {

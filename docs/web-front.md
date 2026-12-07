@@ -16,8 +16,10 @@ A request through the front is let in only when all of these hold (`service/auth
   adds it, and the front replaces any copy the client sent;
 - the connection to `127.0.0.1` was opened by this machine's owner or root (the same check as for `tailscale serve`);
 - `tailscale whois` of the address in `X-Forwarded-For` says the machine's owner. A tagged device is never let in;
-- that address is not this machine's own tailnet address. Another user on this machine could reach the front there,
-  and whois would name the owner. A browser on this machine uses the window or `tailscale serve` instead;
+- when that address is this machine's own tailnet address (a browser on this machine), the browser's end of its
+  connection to the front belongs to the machine owner's user (Linux, `/proc/net/tcp`). Another user on this machine
+  reaches the front from the same address, and whois would name the owner for them too. Elsewhere (macOS) a browser
+  on the machine itself is refused;
 - the `Host` is the front's name, and for writes and sockets the `Origin` is `https://<the front's name>`. Writes
   also need `x-shepherdr: 1`.
 
@@ -72,6 +74,7 @@ a DNS-01 challenge (Cloudflare below), and a token for that provider that can ed
    		header_up -Tailscale-User-Profile-Pic
    		header_up X-Shepherdr-Front {$SHEPHERDR_FRONT_SECRET}
    		header_up X-Forwarded-For {remote_host}
+		header_up X-Shepherdr-Client-Port {remote_port}
    	}
    }
    ```
