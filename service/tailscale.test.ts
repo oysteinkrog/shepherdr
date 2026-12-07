@@ -51,7 +51,7 @@ describe("who owns this machine (GitHub #845)", () => {
   const status = (id: string, extra = "") =>
     `{"Self":{"UserID":${id},"DNSName":"box.tailnet.example.","HostName":"box"},${extra}"User":{"${id}":{"LoginName":"sam@example.com","DisplayName":"Sam"}}}`;
   test("a small user id finds its owner", () => {
-    expect(meOf(status("12345"))).toEqual({ login: "sam@example.com", name: "Sam", dns: "box.tailnet.example", host: "box" });
+    expect(meOf(status("12345"))).toEqual({ login: "sam@example.com", name: "Sam", dns: "box.tailnet.example", host: "box", ips: [] });
   });
   test("a user id past 2^53 still finds its owner", () => {
     expect(meOf(status("9007199254740993"))?.login).toBe("sam@example.com");

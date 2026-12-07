@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { DATA, MOUNT } from "./paths.ts";
 import { spawn } from "./spawn.ts";
 
-export type Me = { login: string; name: string; dns: string; host: string };
+// ips: this machine's own tailnet addresses
+export type Me = { login: string; name: string; dns: string; host: string; ips?: string[] };
 
 export const DEFAULT_HTTPS = 443;
 export const HTTPS_PORT_FILE = join(DATA, "https-port");
@@ -76,7 +77,7 @@ export function meOf(out: string): Me | null {
     const user = s.User?.[String(s.Self?.UserID)];
     const dns = String(s.Self?.DNSName ?? "").replace(/\.$/, "");
     if (!user?.LoginName || !dns) return null;
-    return { login: user.LoginName, name: user.DisplayName ?? user.LoginName, dns, host: s.Self?.HostName ?? dns.split(".")[0] };
+    return { login: user.LoginName, name: user.DisplayName ?? user.LoginName, dns, host: s.Self?.HostName ?? dns.split(".")[0], ips: (s.Self?.TailscaleIPs ?? []).map(String) };
   } catch {
     return null;
   }

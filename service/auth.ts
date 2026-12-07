@@ -11,7 +11,8 @@
 // httpsPort: the tailnet HTTPS port the web app is shared on (none: 443); the page's host and origin carry it when it
 // isn't 443, and only that port gets in.
 // front: the trusted HTTPS front this machine is set up with (front.ts), if any
-export type Gate = { owner: string | null; dns: string | null; port: number; token: string; httpsPort?: number; front?: Front | null };
+// selfIps: this machine's own tailnet addresses (a front's request from one came from a process on this machine)
+export type Gate = { owner: string | null; dns: string | null; port: number; token: string; httpsPort?: number; front?: Front | null; selfIps?: string[] };
 export type Pass = { ok: true; who: string; via: "tailnet" | "local" } | { ok: false; status: number; why: string };
 
 import { FRONT_HEADER, frontOrigin, type Front } from "./front.ts";
@@ -57,6 +58,10 @@ export function gate(req: Request, g: Gate, socket = false, peerTrusted = false,
     if (!f?.secret || !same(frontSaid, f.secret)) return { ok: false, status: 403, why: "not from the HTTPS front" };
     if (!peerTrusted) return { ok: false, status: 403, why: "not from the HTTPS front" };
     if (!g.owner) return { ok: false, status: 503, why: "Tailscale isn't running here" };
+    // another user on this machine can reach the front on the tailnet address too, and whois names the owner for it:
+    // this machine's own browsers use the window or tailscale serve
+    const from = h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "";
+    if (!from || (g.selfIps ?? []).includes(from)) return { ok: false, status: 403, why: "not from another device" };
     if (frontLogin !== g.owner) return { ok: false, status: 403, why: "only this machine's owner" };
     if (host !== f.name) return { ok: false, status: 421, why: "wrong host" };
     if (write) {

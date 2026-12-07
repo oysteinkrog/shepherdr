@@ -141,7 +141,7 @@ const store = new Store(hub, host);
 new Sync(hub, host).start();
 let me: Me | null = await whoami();
 // a trusted HTTPS front (front.ts: <DATA>/front.json), looked at again with the rest of the tailnet
-const g: Gate = { owner: me?.login ?? null, dns: me?.dns ?? null, port: PORT, token, front: readFront(DATA) };
+const g: Gate = { owner: me?.login ?? null, dns: me?.dns ?? null, port: PORT, token, front: readFront(DATA), selfIps: me?.ips ?? [] };
 // the 403 reason last logged for a Mac that can't see who connected (peer.ts refusedWhy), said once
 let saidPeer = "";
 // the tailnet HTTPS port the web app is shared on (tailscale.ts httpsPort: 443 unless this machine set another),
@@ -537,6 +537,7 @@ async function tailnet() {
   me = await whoami();
   g.owner = me?.login ?? null;
   g.dns = me?.dns ?? null;
+  g.selfIps = me?.ips ?? [];
   g.httpsPort = hp = httpsPort();
   g.front = readFront(DATA);
   const on = webOn(), serving = host.serving();
@@ -989,7 +990,8 @@ const server = Bun.serve<{ who: string }>({
     const url = new URL(req.url);
     const path = url.pathname.startsWith("/shepherdr/") ? url.pathname.slice(10) : url.pathname;
     // the CLI asks this (bin/shepherdr): jobs says this service runs the background work
-    if (path === "/api/health") return json({ ok: true, app: "shepherdr", ...(localCaller(req, PORT) ? { id: SERVICE_ID, calls: callsOn() } : {}), version: VERSION, core: hub.up, jobs: jobs.on && hub.up, serving: host.serving(), host: host.hubName() ?? null, reachable: host.reachable(),
+    // through the HTTPS front, health is gated like the rest (it tells the version and the machines)
+    if (path === "/api/health" && !req.headers.has(FRONT_HEADER)) return json({ ok: true, app: "shepherdr", ...(localCaller(req, PORT) ? { id: SERVICE_ID, calls: callsOn() } : {}), version: VERSION, core: hub.up, jobs: jobs.on && hub.up, serving: host.serving(), host: host.hubName() ?? null, reachable: host.reachable(),
       // the other machines this service ticks (Serve from: the host the ones with no service of their own)
       ticks: jobs.on ? host.tickOn() : [] });
     // through tailscale serve or the HTTPS front (front.ts); the gate checks which, and who
@@ -1009,7 +1011,7 @@ const server = Bun.serve<{ who: string }>({
     const native = path === "/api/glance" && url.searchParams.get("native") === "1";
     const trusted = viaTailnet && trustedPeer(srv.requestIP(req)?.port, PORT, () => settings.webIgnoreAccounts());
     // the front's caller: who whois says the forwarded address belongs to (only asked when the front's secret came)
-    const frontLogin = g.front && same(req.headers.get(FRONT_HEADER) ?? "", g.front.secret) ? await loginOf(forwardedFrom(req)) : null;
+    const frontLogin = g.front && same(req.headers.get(FRONT_HEADER) ?? "", g.front.secret) ? await loginOf(forwardedFrom(req), socket) : null;
     const pass = gate(req, g, socket, trusted, path === "/api/glance" || path === "/api/chat", frontLogin);
     if (!pass.ok) {
       const why = refusedWhy(pass.why);
