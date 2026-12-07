@@ -1,14 +1,20 @@
 // Who may use the service. Two ways in, nothing else:
 // - through tailscale serve: Tailscale's login header must be the machine owner's, on the machine's own name, on a
 //   connection tailscaled (or the owner) opened (peer.ts: another user here can't just send the header);
+// - through a trusted HTTPS front (front.ts, for a tailnet whose control server can't issue certificates): the front's
+//   secret header, on a connection the owner opened, from a tailnet address whois says is the owner's, on the front's
+//   own name;
 // - on this machine (the Herdr window, the CLI): the token in ~/.local/state/shepherdr/service/token, on 127.0.0.1.
 // Writes and sockets also need the page's own origin, and writes a header no plain form or link can send.
-// The service listens on 127.0.0.1 only, so the tailnet reaches it through tailscale serve alone.
+// The service listens on 127.0.0.1 only, so the tailnet reaches it through tailscale serve or the front alone.
 
 // httpsPort: the tailnet HTTPS port the web app is shared on (none: 443); the page's host and origin carry it when it
 // isn't 443, and only that port gets in.
-export type Gate = { owner: string | null; dns: string | null; port: number; token: string; httpsPort?: number };
+// front: the trusted HTTPS front this machine is set up with (front.ts), if any
+export type Gate = { owner: string | null; dns: string | null; port: number; token: string; httpsPort?: number; front?: Front | null };
 export type Pass = { ok: true; who: string; via: "tailnet" | "local" } | { ok: false; status: number; why: string };
+
+import { FRONT_HEADER, frontOrigin, type Front } from "./front.ts";
 
 const READS = new Set(["GET", "HEAD"]);
 
@@ -34,13 +40,31 @@ function pageFile(req: Request, socket: boolean) {
 
 // asWrite: a GET checked as a write (the glance feed, SHEP-246: its stream with native=1 quiets that device's web push):
 // the origin and x-shepherdr: 1
-export function gate(req: Request, g: Gate, socket = false, peerTrusted = false, asWrite = false): Pass {
+// frontLogin: for a request with the front's header, the tailnet login `tailscale whois` gave for the address the front
+// forwarded (main.ts looks it up), or null
+export function gate(req: Request, g: Gate, socket = false, peerTrusted = false, asWrite = false, frontLogin: string | null = null): Pass {
   const h = req.headers;
   const host = (h.get("host") ?? "").toLowerCase();
   const login = h.get("tailscale-user-login");
   const write = socket || asWrite || !READS.has(req.method);
   if (req.method === "OPTIONS") return { ok: false, status: 403, why: "no cross-site requests" };
   if (h.get("sec-fetch-site") === "cross-site" && !pageLink(req, socket) && !pageFile(req, socket)) return { ok: false, status: 403, why: "cross-site" };
+
+  // through the front: only its way in, whatever else the request says (a Tailscale login header is never believed here)
+  const frontSaid = h.get(FRONT_HEADER);
+  if (frontSaid !== null) {
+    const f = g.front;
+    if (!f?.secret || !same(frontSaid, f.secret)) return { ok: false, status: 403, why: "not from the HTTPS front" };
+    if (!peerTrusted) return { ok: false, status: 403, why: "not from the HTTPS front" };
+    if (!g.owner) return { ok: false, status: 503, why: "Tailscale isn't running here" };
+    if (frontLogin !== g.owner) return { ok: false, status: 403, why: "only this machine's owner" };
+    if (host !== f.name) return { ok: false, status: 421, why: "wrong host" };
+    if (write) {
+      if (h.get("origin") !== frontOrigin(f)) return { ok: false, status: 403, why: "wrong origin" };
+      if (!socket && h.get("x-shepherdr") !== "1") return { ok: false, status: 403, why: "missing x-shepherdr" };
+    }
+    return { ok: true, who: frontLogin, via: "tailnet" };
+  }
 
   if (login !== null) {
     if (!g.owner || !g.dns) return { ok: false, status: 503, why: "Tailscale isn't running here" };
@@ -68,10 +92,10 @@ export function gate(req: Request, g: Gate, socket = false, peerTrusted = false,
  *  127.0.0.1 by the service's own port, no tailnet login, no browser page. */
 export function localCaller(req: Request, port: number) {
   const h = req.headers, host = (h.get("host") ?? "").toLowerCase();
-  return !h.has("tailscale-user-login") && !h.get("origin") && (host === `127.0.0.1:${port}` || host === `localhost:${port}`);
+  return !h.has("tailscale-user-login") && !h.has(FRONT_HEADER) && !h.get("origin") && (host === `127.0.0.1:${port}` || host === `localhost:${port}`);
 }
 
-function same(a: string, b: string) {
+export function same(a: string, b: string) {
   if (a.length !== b.length) return false;
   let d = 0;
   for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);

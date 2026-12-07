@@ -12,6 +12,9 @@ installed, its "Open Shepherdr" button (Ctrl+Shift+O) opens it.
 
 It needs Tailscale running on the serving machine. Without it the service still runs, with no link.
 
+On a tailnet that can't issue certificates (Headscale), put a trusted HTTPS front with your own DNS name in front of
+it: [web-front.md](web-front.md).
+
 Another HTTPS port: when something else on the machine holds the tailnet's 443, `shepherdr web https-port 8443` moves
 the app to `https://<name>:8443/shepherdr/` within seconds. `./install.sh --https-port 8443` sets it at install.
 Updates keep it. `shepherdr web https-port 443` goes back. When sharing fails, `shepherdr doctor` says tailscale's
