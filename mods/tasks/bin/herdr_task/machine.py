@@ -153,13 +153,15 @@ def _quiet(argv):
     return (["nice", "-n", "19"] if shutil.which("nice") else []) + argv
 
 
-def _seal(argv, over=None):
+def _seal(argv, over=None, hide=()):
     """bwrap: the whole machine read-only, /tmp empty. `over`: (throwaway folder, the CLI's own
-    folder it stands in for, the real files kept visible in it)."""
+    folder it stands in for, the real files kept visible in it). `hide`: folders shown empty,
+    each only when it exists (bwrap can't make a mount point on the read-only root)."""
     extra = []
     if over:
         folder, home, kept = over
         extra = ["--bind", folder, home] + [x for p in kept for x in ("--ro-bind", p, p)]
+    extra += [x for p in hide if os.path.isdir(p) for x in ("--tmpfs", p)]
     return ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--share-net",
             "--die-with-parent"] + extra + ["--chdir", "/tmp", "--"] + argv
 
@@ -229,10 +231,11 @@ def claude_reset(words, at):
 
 
 def parse_claude(text, at):
-    """What /usage printed: `Current week (all models): 10% used · resets Nov 6, 11:59am (UTC)`."""
+    """What /usage printed: `Current week (all models): 10% used · resets Nov 6, 11:59am (UTC)`.
+    Newer CLIs put how far in the window is between them (`· 36m of 5h ·`, `· day 1 of 7 ·`)."""
     windows = []
     for line in text.split("\n"):
-        m = re.match(r"^(.+?): (\d+(?:\.\d+)?)% used(?: · resets (.+))?$", line.strip())
+        m = re.match(r"^(.+?): (\d+(?:\.\d+)?)% used(?: · (?!resets )[^·]*)*(?: · resets (.+))?$", line.strip())
         if not m:
             continue
         name = re.sub(r"^Current week\b", "Weekly", re.sub(r"^Current session\b", "5-hour", m.group(1)))[:60]
@@ -304,7 +307,9 @@ def claude():
     if not MAC:
         if login is not None and _claude_due(login, now_ms()):
             return DUE
-        got = _ask_claude(_seal(command), dict(os.environ, TZ="UTC", TMPDIR="/tmp"))
+        # /usage reads every session log under projects/ at start (about 8 GB on a busy machine,
+        # every five minutes) and needs none of them for the plan numbers, so it sees that folder empty.
+        got = _ask_claude(_seal(command, hide=[os.path.join(config, "projects")]), dict(os.environ, TZ="UTC", TMPDIR="/tmp"))
         return dict(got, **extra) if got["state"] == "ok" else got
     # A Mac keeps the login in the Keychain (and maybe the file): the CLI gets that login, without
     # its way to renew, in a throwaway folder, and the Keychain stays out of reach.

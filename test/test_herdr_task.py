@@ -3671,6 +3671,49 @@ Pages occupied by compressor:               40000.
         self.assertEqual(round(used * 100 / total), 81)
 
 
+class UsageSealHidesSessionLogs(unittest.TestCase):
+    """claude -p /usage reads every session log under projects/ when it starts (61 GB in 45 minutes
+    on one desktop). The seal shows that folder empty; the plan numbers don't need it."""
+
+    def setUp(self):
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import herdr_task.machine as machine
+        self.machine = machine
+        self.config = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.config, "projects"))
+        with open(os.path.join(self.config, ".credentials.json"), "w") as f:
+            json.dump({"claudeAiOauth": {}}, f)
+        self.seen = []
+        patches = [mock.patch.object(machine, "MAC", False), mock.patch.object(machine, "which", lambda n: "/usr/bin/claude"),
+                   mock.patch.object(machine, "_no_seal", lambda: None), mock.patch.object(machine, "_claude_due", lambda *a: False),
+                   mock.patch.object(machine, "_ask_claude", lambda argv, env: self.seen.append(argv) or {"state": "unknown"}),
+                   mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": self.config})]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_projects_is_an_empty_tmpfs(self):
+        self.machine.claude()
+        argv = self.seen[0]
+        projects = os.path.join(self.config, "projects")
+        self.assertIn(projects, [argv[i + 1] for i, a in enumerate(argv) if a == "--tmpfs"])
+        self.assertLess(argv.index(projects), argv.index("--"))
+
+    def test_reads_lines_with_the_window_progress(self):
+        text = ("Current session: 5% used · 36m of 5h · resets Dec 27, 11:30pm (UTC)\n"
+                "Current week (all models): 18% used · day 1 of 7 · resets Jan 3, 2027, 5am (UTC)\n"
+                "Current week (Fable): 0% used · resets Jan 3, 2027, 5am (UTC)")
+        got = self.machine.parse_claude(text, 1798400000000)
+        self.assertEqual([(w["name"], w["used"]) for w in got["windows"]],
+                         [("5-hour", 5.0), ("Weekly (all models)", 18.0), ("Weekly (Fable)", 0.0)])
+        self.assertTrue(all("resets_at" in w for w in got["windows"]))
+
+    def test_a_missing_folder_is_left_out(self):
+        argv = self.machine._seal(["true"], hide=[os.path.join(self.config, "nope")])
+        self.assertNotIn(os.path.join(self.config, "nope"), argv)
+
+
 class ReviewedNamesItsCommit(unittest.TestCase):
     """#797: `reviewed --commit <sha>` records a round on the commit it reviewed, fixes committed
     since; only a commit on the task's branch. A throwaway git repo; hc and gh are never run."""
