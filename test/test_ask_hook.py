@@ -100,7 +100,7 @@ class AskHook(unittest.TestCase):
             return f.read().strip()
 
     HELPER = {**REQ, "agent_id": "ahelp-1", "agent_type": "worker"}
-    STILL_WAITS = "No answer here; the helper's prompt still waits in the terminal"
+    STILL_WAITS = "No answer here; the helper's prompt may still wait in the terminal"
 
     def test_a_helpers_prompt_stopped_at_claudes_timeout_still_waits(self):
         # Claude stops the hook at its timeout; the helper's prompt was not answered (no log to say so)

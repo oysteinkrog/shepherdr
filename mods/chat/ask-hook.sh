@@ -81,9 +81,9 @@ how() {
   r=$(python3 "$(dirname "$0")/ask-end.py" "$req" 2>/dev/null)
   # A helper's (subagent's) prompt: the terminal's status does not follow it, and Claude stops
   # this hook at its timeout while the prompt still waits. No result in the helper's log yet
-  # means it is not answered, whatever $1 says.
+  # means it may still wait (an allowed call has a result only once it has run), whatever $1 says.
   if [ -z "$r" ] && helper; then
-    echo "No answer here; the helper's prompt still waits in the terminal"
+    echo "No answer here; the helper's prompt may still wait in the terminal"
     return
   fi
   case "${r:-$1}" in
