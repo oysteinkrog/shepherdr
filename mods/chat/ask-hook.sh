@@ -65,13 +65,11 @@ cat > "$req.tmp" 2>/dev/null && mv "$req.tmp" "$req" 2>/dev/null || done_
 status() {
   hc get "$t" --json 2>/dev/null | jq -r 'if .state == "live" then (.status | if type == "object" then .state else . end) // "" else "gone" end' 2>/dev/null
 }
-# The request comes from a helper (it carries a non-empty agent_id).
+# The request comes from a helper (a non-empty agent_id at its top level). Without jq it can't
+# tell (a text search would also find an agent_id inside a main agent's tool input): not a helper.
 helper() {
-  if command -v jq >/dev/null 2>&1; then
-    jq -e '(.agent_id // "") | tostring | length > 0' "$req" >/dev/null 2>&1
-  else
-    grep -Eq '"agent_id"[[:space:]]*:[[:space:]]*"[^"]' "$req" 2>/dev/null
-  fi
+  command -v jq >/dev/null 2>&1 || return 1
+  jq -e '(.agent_id // "") | tostring | length > 0' "$req" >/dev/null 2>&1
 }
 # How the prompt went, from Claude's log: the tool call this asks about and its result there
 # (a refusal's result is written at once; an allowed call's only once it has run). $1: what

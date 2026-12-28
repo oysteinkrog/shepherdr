@@ -127,6 +127,38 @@ class AskHook(unittest.TestCase):
         self.out(p)
         self.assertEqual(self.end_note(ask), "Declined or interrupted in the terminal")
 
+    def test_an_agent_id_inside_a_main_agents_tool_input_is_no_helper(self):
+        req = {**REQ, "tool_input": {"command": 'echo \'{"agent_id": "ahelp-1"}\''}}
+        p = self.start(req=req)
+        ask = self.waiting()
+        p.terminate()
+        self.out(p)
+        self.assertEqual(self.end_note(ask), "Declined or interrupted in the terminal")
+
+    def test_without_jq_a_helpers_prompt_keeps_the_old_note(self):
+        # no jq (and so no hc watch): only a fresh chat flag brings the card; helper() can't read the
+        # request, so the note is the old one, never a guess from a text search
+        tools = os.path.join(self.tmp, "tools")
+        os.makedirs(tools)
+        for name in ("sh", "cat", "mv", "rm", "mkdir", "find", "sleep", "date", "stat", "python3", "dirname"):
+            path = shutil.which(name)
+            if path:
+                os.symlink(path, os.path.join(tools, name))
+        self.assertIsNone(shutil.which("jq", path=tools))
+        os.makedirs(os.path.join(self.asks, "open"))
+        flag = os.path.join(self.asks, "open", "t9")
+        open(flag, "w").close()
+        req = {**self.HELPER, "tool_input": {"command": 'echo \'{"agent_id": "x"}\''}}
+        e = {"PATH": tools, "HOME": self.tmp, "HERDR_APP_HOME": self.app, "HC_TERMINAL_ID": "t9"}
+        p = subprocess.Popen([shutil.which("sh"), HOOK], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=e)
+        p.stdin.write(json.dumps(req).encode())
+        p.stdin.close()
+        ask = self.waiting()
+        self.assertIsNotNone(ask)
+        p.terminate()
+        self.out(p)
+        self.assertEqual(self.end_note(ask), "Declined or interrupted in the terminal")
+
     def test_answer_in_terminal_from_the_card(self):
         p = self.start()
         ask = self.waiting()
