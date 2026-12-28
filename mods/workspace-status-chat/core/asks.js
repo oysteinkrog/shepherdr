@@ -34,8 +34,23 @@ function app(server) {
   return w ? w[0].toUpperCase() + w.slice(1) : String(server);
 }
 
-// { title, detail, cut, kind: "permission" | "question" | "plan", options?, question? }
+// The helper (a Claude Code subagent) that asks, as the hook names it (agent_type, else agent_id),
+// or "" when the main agent asks. A helper's prompt doesn't show in the terminal's status, so the
+// card says whose it is.
+export function helperOf(req) {
+  if (!req?.agent_id) return "";
+  const name = String(req.agent_type || req.agent_id).replace(/[^\w.:-]+/g, " ").trim();
+  return clip(name || "helper", 40);
+}
+
+// { title, detail, cut, kind: "permission" | "question" | "plan", options?, question?, helper? }
 export function words(req) {
+  const w = wordsOf(req);
+  const helper = helperOf(req);
+  return helper ? { ...w, helper, title: `Helper ${helper}: ${w.title}` } : w;
+}
+
+function wordsOf(req) {
   const tool = String(req?.tool_name ?? "");
   const v = req?.tool_input && typeof req.tool_input === "object" ? req.tool_input : {};
   const cwd = String(req?.cwd ?? "");

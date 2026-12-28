@@ -1,11 +1,19 @@
 # How a PermissionRequest went in the terminal (ask-hook.sh), from Claude's own log: the tool
 # call the request (argv[1]) asks about, the latest with its name and input, and its result
 # there. Prints "declined" (refused or interrupted), "answered", or nothing (no result yet).
-import json, sys
+import json, os, sys
 
 req = json.load(open(sys.argv[1]))
 name, inp = req.get("tool_name"), req.get("tool_input")
-with open(req.get("transcript_path") or "", "rb") as f:
+log = req.get("transcript_path") or ""
+# A helper's (subagent's) tool call is in its own log beside the session's, not in the
+# session's: there the main agent's last call of the same tool would be read instead.
+helper = str(req.get("agent_id") or "")
+if helper:
+    if not helper.replace("-", "").replace("_", "").isalnum():
+        sys.exit(0)
+    log = os.path.join(log[: -len(".jsonl")] if log.endswith(".jsonl") else log, "subagents", f"agent-{helper}.jsonl")
+with open(log, "rb") as f:
     f.seek(0, 2)
     f.seek(max(0, f.tell() - 1048576))
     rows = f.read().decode("utf-8", "replace").split("\n")

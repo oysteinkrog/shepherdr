@@ -149,5 +149,54 @@ class AskHook(unittest.TestCase):
         self.assertIsNone(self.waiting(0.2))
 
 
+class AskEnd(unittest.TestCase):
+    """mods/chat/ask-end.py: how a prompt went, from the log of whoever asked. A helper's (subagent's)
+    call is in its own log (<session>/subagents/agent-<id>.jsonl); the session's log has only the
+    main agent's calls, and its last Bash must not stand in for the helper's."""
+
+    END = os.path.join(ROOT, "mods", "chat", "ask-end.py")
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ask-end-")
+        self.log = os.path.join(self.tmp, "s1.jsonl")
+        self.write(self.log, [self.use("m1", "ls"), self.result("m1")])
+        self.write(os.path.join(self.tmp, "s1", "subagents", "agent-ahelp-1.jsonl"), [self.use("h1", "make")])
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    @staticmethod
+    def use(i, cmd):
+        return {"message": {"content": [{"type": "tool_use", "id": i, "name": "Bash", "input": {"command": cmd}}]}}
+
+    @staticmethod
+    def result(i):
+        return {"message": {"content": [{"type": "tool_result", "tool_use_id": i, "content": "ok"}]}}
+
+    @staticmethod
+    def write(path, rows):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in rows))
+
+    def how(self, **extra):
+        req = os.path.join(self.tmp, "req.json")
+        with open(req, "w") as f:
+            json.dump({"tool_name": "Bash", "tool_input": {"command": "make"}, "transcript_path": self.log, **extra}, f)
+        return subprocess.run(["python3", self.END, req], capture_output=True, text=True, timeout=10).stdout.strip()
+
+    def test_the_main_agents_call_is_read_from_the_session_log(self):
+        self.assertEqual(self.how(), "answered")
+
+    def test_a_helpers_open_call_is_read_from_its_own_log(self):
+        # still waiting in the terminal: no result yet, so no "Answered in the terminal"
+        self.assertEqual(self.how(agent_id="ahelp-1", agent_type="worker"), "")
+        self.write(os.path.join(self.tmp, "s1", "subagents", "agent-ahelp-1.jsonl"), [self.use("h1", "make"), self.result("h1")])
+        self.assertEqual(self.how(agent_id="ahelp-1", agent_type="worker"), "answered")
+
+    def test_a_strange_helper_id_reads_nothing(self):
+        self.assertEqual(self.how(agent_id="../../etc/passwd"), "")
+
+
 if __name__ == "__main__":
     unittest.main()

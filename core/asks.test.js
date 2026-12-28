@@ -61,3 +61,12 @@ test("a Codex approval reads as Claude's: its command, allowed or dismissed in t
   // Codex refuses an answer that rewrites its input: a permission's allow has none
   expect(JSON.parse(allow()).hookSpecificOutput.decision).toEqual({ behavior: "allow" });
 });
+
+test("a helper's (subagent's) ask names the helper on its card", () => {
+  const req = { tool_name: "Bash", tool_input: { command: "make" }, agent_id: "awk-v9-fe68", agent_type: "wk-v9" };
+  const w = words(req);
+  expect(w.helper).toBe("wk-v9");
+  expect(w.title).toBe("Helper wk-v9: Run: make");
+  expect(words({ ...req, agent_type: undefined }).helper).toBe("awk-v9-fe68");
+  expect(words({ tool_name: "Bash", tool_input: { command: "make" } }).helper).toBeUndefined();
+});
