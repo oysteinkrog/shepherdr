@@ -17,6 +17,7 @@ import os
 import re
 import shlex
 
+from .held import held
 from .base import HOME, hc_json, now, run, SHELLS
 from .agents import agent_running, status_word
 from .sessions import session_of
@@ -260,6 +261,8 @@ def plan(k, rec, running):
         if not bare_shell(k):
             return None
         rec = task_record(k, task) if task else None
+    if rec and (held(rec.get("session")) or held(rec.get("log"))):
+        return None  # a session under a data hold is never resumed or handed over
     if rec and rec.get("session") and rec["session"] in running:
         return ("running", None, False)
     if rec and rec.get("session") and rec.get("log") and os.path.isfile(rec["log"]):

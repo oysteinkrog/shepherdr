@@ -53,25 +53,64 @@ if [ -z "$space" ] && [ -z "${HERDR_RESTART_CHAT:-}" ] && [ -z "$(get '.labels["
   exit 1
 fi
 
+# A data hold (helm's ~/.config/herdr-helm/held-sessions: an id or a prefix per line). Nothing of a
+# held session is saved or named: no screen copy, no log path, and the search for a log skips held
+# logs by their name before grep opens them. On a machine with helm, a list that is missing or
+# can't be read holds every session. A helper's log (<session>/subagents/...) is its session's.
+held_all=""; held_ids=""
+if [ -d "$HOME/.config/herdr-helm" ]; then
+  # A list that isn't a file or can't be read holds every session.
+  if [ -f "$HOME/.config/herdr-helm/held-sessions" ] \
+    && raw=$(tr -d '\r' <"$HOME/.config/herdr-helm/held-sessions" 2>/dev/null); then
+    held_ids=$(printf '%s\n' "$raw" | sed 's/#.*//' | tr -s '[:space:]' '\n' | grep -v '^$')
+  else
+    held_all=1
+  fi
+fi
+is_held() {
+  [ -n "$held_all" ] && return 0
+  b=$1
+  case $b in */subagents/*) b=${b%%/subagents/*};; esac
+  b=${b##*/}
+  # Codex's rollout-<time>-<id>.jsonl: also the id at its end.
+  u=$(printf '%s\n' "$b" | sed -n 's/^rollout-.*-\([0-9a-f]\{8\}-[0-9a-f]\{4\}-[0-9a-f]\{4\}-[0-9a-f]\{4\}-[0-9a-f]\{12\}\)\.jsonl$/\1/p')
+  for p in $held_ids; do
+    case $b in "$p"*) return 0;; esac
+    case $u in "$p"*) return 0;; esac
+  done
+  return 1
+}
+
 # What the previous agent did: its screen, and its session log when we can find it.
-dir=${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/coordinator/handoff
-mkdir -p "$dir"
-screen="$dir/$old-$(date +%s).txt"
-hc read "$old" --lines 400 >"$screen" 2>/dev/null
-log=""
+sid=""
 if [ "$app" = claude-code ] && [ -n "$pid" ]; then
   sid=$(jq -r '.sessionId // empty' "$HOME/.claude/sessions/$pid.json" 2>/dev/null)
-  [ -n "$sid" ] && log=$(find "$HOME/.claude/projects" -name "$sid.jsonl" 2>/dev/null | head -1)
 fi
-if [ -z "$log" ] && [ -n "$created" ]; then
-  log=$(find "$HOME/.claude/projects" "$HOME/.codex/sessions" "$HOME/.pi/agent/sessions" "$HOME/.local/share/opencode" \
-      -type f \( -name '*.jsonl' -o -name '*.json' \) -newermt "@$((created / 1000))" 2>/dev/null \
-    | xargs -r grep -l -F "\"$cwd\"" 2>/dev/null | xargs -r ls -t 2>/dev/null | head -1)
+# Held: its own session is, or an agent whose session we can't name while a hold exists (it may be
+# that one; only Claude's session can be named here).
+held=""
+if [ -n "$held_all" ] || { [ -n "$sid" ] && is_held "$sid"; } || { [ -n "$app" ] && [ -z "$sid" ] && [ -n "$held_ids" ]; }; then
+  held=1
+fi
+screen=""; log=""
+if [ -z "$held" ]; then
+  dir=${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/coordinator/handoff
+  mkdir -p "$dir"
+  screen="$dir/$old-$(date +%s).txt"
+  hc read "$old" --lines 400 >"$screen" 2>/dev/null
+  [ -n "$sid" ] && log=$(find "$HOME/.claude/projects" -name "$sid.jsonl" 2>/dev/null | head -1)
+  if [ -z "$log" ] && [ -n "$created" ]; then
+    log=$(find "$HOME/.claude/projects" "$HOME/.codex/sessions" "$HOME/.pi/agent/sessions" "$HOME/.local/share/opencode" \
+        -type f \( -name '*.jsonl' -o -name '*.json' \) -newermt "@$((created / 1000))" 2>/dev/null \
+      | while IFS= read -r f; do is_held "$f" || printf '%s\n' "$f"; done \
+      | xargs -r -d '\n' grep -l -F "\"$cwd\"" 2>/dev/null | xargs -r -d '\n' ls -t 2>/dev/null | head -1)
+  fi
 fi
 was=${app:-the previous agent}
 handoff="You are taking over this tab from $was ($old), which was restarted."
 [ -n "$log" ] && handoff+=" Its session log is $log: read the recent part to pick up where it left off."
-handoff+=" Its last screen is saved in $screen."
+[ -n "$screen" ] && handoff+=" Its last screen is saved in $screen."
+[ -n "$held" ] && handoff+=" Its session is under a data hold: nothing of it is passed on. Check the folder's state (git status, git log) before you continue."
 
 if [ "$role" = coordinator ]; then
   workers=$( { hc ls --json | jq -r --arg c "$old" '.terminals[] | select(.parent == $c) | .address'

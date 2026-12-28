@@ -8,6 +8,7 @@ import time
 
 from .base import HOME, now, run
 from .agents import agent_running, detail
+from .held import held
 
 
 # ---- agent sessions -------------------------------------------------------------------------
@@ -154,6 +155,8 @@ def _start(path):
     """(when, first message) a log starts with: Claude Code's first user entry, Codex's session_meta
     and first user message. (None, "") if it has none in its first lines."""
     at, said = None, ""
+    if held(path):  # a session under a data hold: never opened
+        return at, said
     try:
         with open(path, errors="replace") as f:
             for i, line in enumerate(f):
@@ -187,6 +190,8 @@ def project_dir(folder):
 
 def log_by_session(kind, sid):
     import glob
+    if held(sid):  # a session under a data hold: its log is not named
+        return None
     if kind == "codex":
         found = glob.glob(os.path.join(HOME, ".codex", "sessions", "*", "*", "*", f"rollout-*{sid}.jsonl"))
     else:
@@ -215,7 +220,7 @@ def find_log(a, ref, folders, taken=()):
     named = re.compile(rf"(?<![\w-]){re.escape(ref)}(?![\w-])")
     best = None
     for f in files:
-        if f in taken:
+        if f in taken or held(f):
             continue
         try:
             if os.path.getmtime(f) * 1000 < at - LOOK_BACK_MS:

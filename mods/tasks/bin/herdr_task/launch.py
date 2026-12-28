@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 
+from .held import held
 from .base import ASK_HOME, ENTRY, Fail, git, hc_json, now, run, WORKTREES
 from .settings import agent_key, ASSISTANT_TEMPLATES, trust_roots, bare, BRANCH_PATTERN, branch_pattern_problem, keep_review, notes, notes_part, review_limits, settings_block, settings_for
 from .templates import instructions
@@ -599,7 +600,9 @@ def handoff(s, task, prev, parent=None, argv=None):
     lines = [f"You are taking over task {s.ref(task)} \"{task['title']}\" from another agent.", instructions("worker")]
     lines.append(where_line(task))
     lines.append("The task:\n" + ((task.get("prompt") or "").strip() or task["title"]))
-    if prev and prev.get("log"):
+    if prev and (held(prev.get("log")) or held(prev.get("session"))):
+        lines.append(f"The previous agent ({prev.get('agent') or 'agent'}) worked in a session under a data hold: nothing of it is passed on. Check the folder's state (git status, git log) before you continue.")
+    elif prev and prev.get("log"):
         lines.append(f"The previous agent ({prev.get('agent') or 'agent'}) kept its session log at {prev['log']}: read the recent part to pick up where it left off.")
     elif prev:
         lines.append(f"The previous agent ({prev.get('agent') or 'agent'}) left no session log; check the folder's state (git status, git log) before you continue.")

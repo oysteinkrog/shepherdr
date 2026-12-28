@@ -52,13 +52,21 @@ mode="$1"; f="$2"
 # that is missing or can't be read counts as held for every log. A helper's log is its session's.
 H="$HOME/.config/herdr-helm/held-sessions"
 if [ -d "$HOME/.config/herdr-helm" ]; then
-  [ -r "$H" ] || { echo "held"; exit 0; }
-  b=$(basename "$f")
-  case $f in */subagents/*) b=$(basename "$(dirname "$(dirname "$f")")");; esac
-  while IFS= read -r p || [ -n "$p" ]; do
-    case $p in ''|'#'*) continue;; esac
+  # One id or prefix a line; spaces, a Windows line end and "# ..." comments are ignored. A list
+  # that isn't a file or can't be read holds every log.
+  [ -f "$H" ] && ids=$(tr -d '\r' < "$H" 2>/dev/null) || { echo "held"; exit 0; }
+  ids=$(printf '%s\n' "$ids" | sed 's/#.*//')
+  # The session a log belongs to: the folder in front of /subagents/ (also a workflow's helpers,
+  # .../subagents/workflows/wf_*/agent-*.jsonl), else the log's own name; for Codex's
+  # rollout-<time>-<id>.jsonl, also the id at its end.
+  s=$f
+  case $s in */subagents/*) s=$(printf '%s\n' "$s" | sed 's|/subagents/.*||');; esac
+  b=$(basename "$s")
+  u=$(printf '%s\n' "$b" | sed -n 's/^rollout-.*-\([0-9a-f]\{8\}-[0-9a-f]\{4\}-[0-9a-f]\{4\}-[0-9a-f]\{4\}-[0-9a-f]\{12\}\)\.jsonl$/\1/p')
+  for p in $ids; do
     case $b in "$p"*) echo "held"; exit 0;; esac
-  done < "$H"
+    case $u in "$p"*) echo "held"; exit 0;; esac
+  done
 fi
 [ -f "$f" ] || { echo "missing"; exit 0; }
 s=$(wc -c < "$f" | tr -d ' ')

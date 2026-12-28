@@ -41,6 +41,42 @@ test("a held session's log, and its helpers' logs, are not opened", () => {
   } finally { rmSync(h, { recursive: true, force: true }); }
 });
 
+test("a workflow's helpers are their session's, and a space or a Windows line end in the list changes nothing", () => {
+  const h = home("# held\nheldab12  \r\n");
+  try {
+    const dir = join(h, "heldab12-0000", "subagents", "workflows", "wf_1");
+    mkdirSync(dir, { recursive: true });
+    const helper = join(dir, "agent-a1.jsonl");
+    writeFileSync(helper, LINE);
+    chmodSync(helper, 0);
+    expect(log(h, helper)).toEqual({ out: "held\n", err: "" });
+    const held = join(h, "heldab12-0000.jsonl");
+    writeFileSync(held, LINE);
+    chmodSync(held, 0);
+    expect(log(h, held)).toEqual({ out: "held\n", err: "" });
+    const fdir = join(h, "free-1111", "subagents", "workflows", "wf_1");
+    mkdirSync(fdir, { recursive: true });
+    writeFileSync(join(fdir, "agent-a1.jsonl"), LINE);
+    expect(log(h, join(fdir, "agent-a1.jsonl")).out.startsWith("T ")).toBe(true);
+  } finally { rmSync(h, { recursive: true, force: true }); }
+});
+
+test("a Codex log is held by the id at the end of its name, and a list that is a directory holds every log", () => {
+  const h = home("heldab12\ndead0012\n");
+  try {
+    const held = join(h, "rollout-2026-12-28T08-00-00-dead0012-1111-2222-3333-444455556666.jsonl");
+    writeFileSync(held, LINE);
+    chmodSync(held, 0);
+    expect(log(h, held)).toEqual({ out: "held\n", err: "" });
+    const list = join(h, ".config", "herdr-helm", "held-sessions");
+    rmSync(list);
+    mkdirSync(list);
+    const f = join(h, "free-1111.jsonl");
+    writeFileSync(f, LINE);
+    expect(log(h, f).out).toBe("held\n");
+  } finally { rmSync(h, { recursive: true, force: true }); }
+});
+
 test("with helm, a missing or unreadable list keeps every log unread; without helm, logs are read", () => {
   for (const list of [null, "unreadable"]) {
     const h = home(list === null ? null : "# none\n");
