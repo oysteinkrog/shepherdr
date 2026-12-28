@@ -161,6 +161,12 @@ class AskEnd(unittest.TestCase):
         self.log = os.path.join(self.tmp, "s1.jsonl")
         self.write(self.log, [self.use("m1", "ls"), self.result("m1")])
         self.write(os.path.join(self.tmp, "s1", "subagents", "agent-ahelp-1.jsonl"), [self.use("h1", "make")])
+        # A held-sessions list in its own home (ask-end.py reads no log without one).
+        self.home = os.path.join(self.tmp, "home")
+        self.held = os.path.join(self.home, ".config", "herdr-helm", "held-sessions")
+        os.makedirs(os.path.dirname(self.held))
+        with open(self.held, "w") as f:
+            f.write("heldab12\n")
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -183,7 +189,33 @@ class AskEnd(unittest.TestCase):
         req = os.path.join(self.tmp, "req.json")
         with open(req, "w") as f:
             json.dump({"tool_name": "Bash", "tool_input": {"command": "make"}, "transcript_path": self.log, **extra}, f)
-        return subprocess.run(["python3", self.END, req], capture_output=True, text=True, timeout=10).stdout.strip()
+        env = {**os.environ, "HOME": self.home}
+        return subprocess.run(["python3", self.END, req], capture_output=True, text=True, timeout=10, env=env).stdout.strip()
+
+    def test_a_held_session_is_skipped_before_its_log_is_opened(self):
+        # The held log can't be opened at all: a script that tried would fail another way.
+        held = os.path.join(self.tmp, "heldab12-0000.jsonl")
+        self.write(held, [self.use("m1", "make"), self.result("m1")])
+        if os.getuid() != 0:
+            os.chmod(held, 0)
+        r = subprocess.run(["python3", self.END, self.req_for(held, session_id="heldab12-0000")],
+                           capture_output=True, text=True, timeout=10, env={**os.environ, "HOME": self.home})
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
+
+    def test_without_the_list_no_log_is_read(self):
+        os.remove(self.held)
+        self.assertEqual(self.how(), "")
+        if os.getuid() != 0:
+            with open(self.held, "w") as f:
+                f.write("# none\n")
+            os.chmod(self.held, 0)
+            self.assertEqual(self.how(), "", "an unreadable list stops it too")
+
+    def req_for(self, log, **extra):
+        req = os.path.join(self.tmp, "req-held.json")
+        with open(req, "w") as f:
+            json.dump({"tool_name": "Bash", "tool_input": {"command": "make"}, "transcript_path": log, **extra}, f)
+        return req
 
     def test_the_main_agents_call_is_read_from_the_session_log(self):
         self.assertEqual(self.how(), "answered")

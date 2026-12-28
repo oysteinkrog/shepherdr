@@ -1,11 +1,27 @@
 # How a PermissionRequest went in the terminal (ask-hook.sh), from Claude's own log: the tool
 # call the request (argv[1]) asks about, the latest with its name and input, and its result
 # there. Prints "declined" (refused or interrupted), "answered", or nothing (no result yet).
+#
+# A session under a data hold is never read: one listed (by id or prefix, one per line) in
+# ~/.config/herdr-helm/held-sessions is skipped before its log is opened. Without that list, or
+# with one it can't read, it reads no log at all and prints nothing (the card then says what
+# ask-hook.sh says without it).
 import json, os, sys
+
+HELD = os.path.join(os.path.expanduser("~"), ".config", "herdr-helm", "held-sessions")
+try:
+    with open(HELD, encoding="utf-8") as fh:
+        held = [x.strip() for x in fh if x.strip() and not x.startswith("#")]
+except OSError:
+    sys.exit(0)
 
 req = json.load(open(sys.argv[1]))
 name, inp = req.get("tool_name"), req.get("tool_input")
 log = req.get("transcript_path") or ""
+session = str(req.get("session_id") or "")
+stem = os.path.basename(log)
+if any(session.startswith(p) or stem.startswith(p) for p in held):
+    sys.exit(0)
 # A helper's (subagent's) tool call is in its own log beside the session's, not in the
 # session's: there the main agent's last call of the same tool would be read instead.
 helper = str(req.get("agent_id") or "")
