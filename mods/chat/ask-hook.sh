@@ -65,12 +65,27 @@ cat > "$req.tmp" 2>/dev/null && mv "$req.tmp" "$req" 2>/dev/null || done_
 status() {
   hc get "$t" --json 2>/dev/null | jq -r 'if .state == "live" then (.status | if type == "object" then .state else . end) // "" else "gone" end' 2>/dev/null
 }
+# The request comes from a helper (it carries a non-empty agent_id).
+helper() {
+  if command -v jq >/dev/null 2>&1; then
+    jq -e '(.agent_id // "") | tostring | length > 0' "$req" >/dev/null 2>&1
+  else
+    grep -Eq '"agent_id"[[:space:]]*:[[:space:]]*"[^"]' "$req" 2>/dev/null
+  fi
+}
 # How the prompt went, from Claude's log: the tool call this asks about and its result there
 # (a refusal's result is written at once; an allowed call's only once it has run). $1: what
 # no result there yet means.
 how() {
   sleep 0.5
   r=$(python3 "$(dirname "$0")/ask-end.py" "$req" 2>/dev/null)
+  # A helper's (subagent's) prompt: the terminal's status does not follow it, and Claude stops
+  # this hook at its timeout while the prompt still waits. No result in the helper's log yet
+  # means it is not answered, whatever $1 says.
+  if [ -z "$r" ] && helper; then
+    echo "No answer here; the helper's prompt still waits in the terminal"
+    return
+  fi
   case "${r:-$1}" in
     declined) echo "Declined or interrupted in the terminal" ;;
     *) echo "Answered in the terminal" ;;

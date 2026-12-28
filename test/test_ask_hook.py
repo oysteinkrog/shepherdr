@@ -44,11 +44,11 @@ class AskHook(unittest.TestCase):
             json.dump(t, f)
         os.replace(self.state + ".tmp", self.state)
 
-    def start(self, **env):
+    def start(self, req=REQ, **env):
         e = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": self.tmp, "HERDR_APP_HOME": self.app,
              "HC_TERMINAL_ID": "t9", "FAKE_HC_STATE": self.state, **env}
         p = subprocess.Popen(["sh", HOOK], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=e)
-        p.stdin.write(json.dumps(REQ).encode())
+        p.stdin.write(json.dumps(req).encode())
         p.stdin.close()
         return p
 
@@ -90,6 +90,42 @@ class AskHook(unittest.TestCase):
         self.assertEqual(out, b"", "no decision from the hook: the terminal's answer stands")
         with open(os.path.join(self.asks, "end", ask)) as f:
             self.assertEqual(f.read().strip(), "Answered in the terminal")
+
+    def end_note(self, ask, timeout=10):
+        path = os.path.join(self.asks, "end", ask)
+        end = time.time() + timeout
+        while time.time() < end and not os.path.exists(path):
+            time.sleep(0.05)
+        with open(path) as f:
+            return f.read().strip()
+
+    HELPER = {**REQ, "agent_id": "ahelp-1", "agent_type": "worker"}
+    STILL_WAITS = "No answer here; the helper's prompt still waits in the terminal"
+
+    def test_a_helpers_prompt_stopped_at_claudes_timeout_still_waits(self):
+        # Claude stops the hook at its timeout; the helper's prompt was not answered (no log to say so)
+        p = self.start(req=self.HELPER)
+        ask = self.waiting()
+        p.terminate()
+        self.out(p)
+        self.assertEqual(self.end_note(ask), self.STILL_WAITS)
+
+    def test_a_helpers_prompt_is_not_answered_by_the_main_agents_status(self):
+        p = self.start(req=self.HELPER)
+        ask = self.waiting()
+        self.term({"state": "live", "status": "blocked", "argv": ["claude"]})
+        time.sleep(0.8)
+        self.term({"state": "live", "status": "working", "argv": ["claude"]})
+        self.assertEqual(self.out(p), b"")
+        self.assertEqual(self.end_note(ask), self.STILL_WAITS)
+
+    def test_the_main_agents_prompt_stopped_by_claude_reads_declined(self):
+        # unchanged for the main agent: Claude stops the hook when its prompt is refused in the terminal
+        p = self.start()
+        ask = self.waiting()
+        p.terminate()
+        self.out(p)
+        self.assertEqual(self.end_note(ask), "Declined or interrupted in the terminal")
 
     def test_answer_in_terminal_from_the_card(self):
         p = self.start()
