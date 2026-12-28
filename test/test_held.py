@@ -88,11 +88,29 @@ class Restart(unittest.TestCase):
         self.assertNotIn("read t2", calls)
         self.assertNotIn(".jsonl", handoff)
 
-    def test_the_search_skips_held_logs_before_grep(self):
-        # Not Claude: no session id, so it searches the logs written since the terminal started.
-        handoff, _, _ = self.restart(sid=None, app="")
-        self.assertIn(f"{FREE}-0000.jsonl", handoff)
-        self.assertNotIn(HELD, handoff)
+    def test_an_ended_agent_gets_no_screen_copy_and_no_search_while_a_hold_exists(self):
+        # No program and no session id: its last screen may be the held session's.
+        handoff, calls, copies = self.restart(sid=None, app="")
+        self.assertNotIn("read t2", calls)
+        self.assertEqual(copies, [])
+        self.assertNotIn(".jsonl", handoff)
+
+    def test_without_a_hold_an_ended_agent_is_handed_over_as_before(self):
+        write(self.list, "# none\n")
+        handoff, calls, copies = self.restart(sid=None, app="")
+        self.assertIn("read t2", calls)
+        self.assertEqual(len(copies), 1)
+        self.assertIn(".jsonl", handoff)
+
+    def test_the_search_skips_held_logs_by_name(self):
+        # The search runs only without a hold now; its name filter is checked on its own.
+        src = open(SCRIPT).read()
+        body = src[src.index("is_held() {"):]
+        body = body[:body.index("\n}\n") + 3]
+        r = subprocess.run(["bash", "-c", f'held_all=""; held_ids="{HELD}"\n{body}\n'
+                            f'for f in /p/{HELD}-0000.jsonl /p/{HELD}-0000/subagents/workflows/wf_1/agent-a.jsonl /p/{FREE}-0000.jsonl; '
+                            'do is_held "$f" && echo held || echo free; done'], capture_output=True, text=True, timeout=10)
+        self.assertEqual(r.stdout.split(), ["held", "held", "free"], r.stderr)
 
     def test_another_agent_without_a_session_id_counts_as_held_while_a_hold_exists(self):
         handoff, calls, copies = self.restart(sid=None, app="codex")

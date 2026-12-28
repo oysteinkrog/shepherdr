@@ -86,10 +86,11 @@ sid=""
 if [ "$app" = claude-code ] && [ -n "$pid" ]; then
   sid=$(jq -r '.sessionId // empty' "$HOME/.claude/sessions/$pid.json" 2>/dev/null)
 fi
-# Held: its own session is, or an agent whose session we can't name while a hold exists (it may be
-# that one; only Claude's session can be named here).
+# Held: its own session is, or any terminal whose session we can't name while a hold exists: an
+# agent other than Claude, or one that has already ended (no program, but its last screen may be
+# the held session's). Only a running Claude's session can be named here.
 held=""
-if [ -n "$held_all" ] || { [ -n "$sid" ] && is_held "$sid"; } || { [ -n "$app" ] && [ -z "$sid" ] && [ -n "$held_ids" ]; }; then
+if [ -n "$held_all" ] || { [ -n "$sid" ] && is_held "$sid"; } || { [ -z "$sid" ] && [ -n "$held_ids" ]; }; then
   held=1
 fi
 screen=""; log=""
