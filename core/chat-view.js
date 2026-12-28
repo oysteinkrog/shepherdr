@@ -47,6 +47,8 @@ export const WORDS = {
   assistantEnded: "The Assistant has ended",
   assistantEndedBody: "Restart it to carry on the same conversation here.",
   taskEnded: "This task's agent has ended",
+  held: "This chat is not shown",
+  heldBody: "This session is under a data hold, so its log is not read here.",
   unsupported: "No chat for this agent",
   unsupportedBody: "Chat reads Claude Code's and Codex's own session logs. This agent works in its terminal only.",
   notFound: "Can't find this conversation",

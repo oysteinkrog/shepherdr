@@ -47,6 +47,19 @@ true`;
 //   log results <file> <offset>...    the first 64 KB of the lines at those offsets
 export const LOG = String.raw`
 mode="$1"; f="$2"
+# A session under a data hold (its id or prefix on a line of ~/.config/herdr-helm/held-sessions,
+# helm's list) is never read: "held", before the file is opened. On a machine with helm, a list
+# that is missing or can't be read counts as held for every log. A helper's log is its session's.
+H="$HOME/.config/herdr-helm/held-sessions"
+if [ -d "$HOME/.config/herdr-helm" ]; then
+  [ -r "$H" ] || { echo "held"; exit 0; }
+  b=$(basename "$f")
+  case $f in */subagents/*) b=$(basename "$(dirname "$(dirname "$f")")");; esac
+  while IFS= read -r p || [ -n "$p" ]; do
+    case $p in ''|'#'*) continue;; esac
+    case $b in "$p"*) echo "held"; exit 0;; esac
+  done < "$H"
+fi
 [ -f "$f" ] || { echo "missing"; exit 0; }
 s=$(wc -c < "$f" | tr -d ' ')
 X='

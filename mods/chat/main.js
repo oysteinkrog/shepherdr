@@ -1177,6 +1177,8 @@ export default class Chat extends View {
       return;
     }
     if (!path) { if (this.phase !== "ready") this.set("none", cx); return; }
+    // A log under a data hold (the log script answered "held"): never read again.
+    if (path === this.heldPath) { this.set("held", cx); return; }
     if (path !== this.path || kind !== this.kind) {
       this.path = path;
       this.kind = kind;
@@ -1239,6 +1241,7 @@ export default class Chat extends View {
     if (this.start === null) {
       const r = await this.log(["page", path, "999999999999999", String(PAGE)]);
       if (path !== this.path) return;
+      if (r.stdout.startsWith("held")) { this.heldPath = path; this.path = null; this.reset(); this.set("held", cx); return; }
       if (r.stdout.startsWith("missing")) { this.path = null; return; }
       const { head, records: recs } = records(r.stdout);
       if (head[0] !== "P") return;
@@ -1253,6 +1256,7 @@ export default class Chat extends View {
     }
     const r = await this.log(["tail", path, String(this.end)]);
     if (path !== this.path) return;
+    if (r.stdout.startsWith("held")) { this.heldPath = path; this.path = null; this.reset(); this.set("held", cx); return; }
     if (r.stdout.startsWith("missing")) { this.path = null; return; }
     const { head, records: recs } = records(r.stdout);
     if (head[0] !== "T") return;
@@ -4506,6 +4510,7 @@ export default class Chat extends View {
     if (this.phase === "ended" && !this.swapping) return root.child(this.notice(t, WORDS.agentEnded, null, [
       this.button("chat-close", "Close chat", null, "secondary", t, () => this.closeSelf())]));
     const open = this.button("chat-open-terminal", WORDS.openTerminal,"mods/workspace-chrome/terminal.svg", "primary", t, () => this.toTerminal());
+    if (this.phase === "held") return root.child(this.notice(t, WORDS.held, WORDS.heldBody, []));
     if (this.phase === "unsupported") return root.child(this.notice(t, WORDS.unsupported, WORDS.unsupportedBody, [open]));
     if (this.phase === "none") return root.child(this.notice(t, WORDS.notFound, WORDS.notFoundBody, [open]));
     if ((this.phase === "finding" && !starting) || this.phase === "ended") return root.child(this.notice(t, this.swapping ? WORDS.restarting : WORDS.opening, null));

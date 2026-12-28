@@ -32,13 +32,21 @@ export class ChatReader {
     this.records = [];
     this.conv = null;
     this.bg = new BgJobs(); // what it left running in the background
-    this.state = "finding"; // finding | pending (no log yet) | ready | none (not a chat agent) | missing
+    this.state = "finding"; // finding | pending (no log yet) | ready | none (not a chat agent) | missing | held (a data hold: not read)
   }
 
   log(args) { return this.io.sh(LOG, ["log", ...args], this.machine); }
 
   // An ended agent's own log (a finished task's last agent, as the Tasks panel opens it): read as it is, never
   // looked for again. -> this reader.
+  // The log is under a data hold: drop all that was read and never read it again.
+  held(path) {
+    const k = this.kind, pid = this.pid;
+    this.reset();
+    Object.assign(this, { kind: k, pid, heldPath: path, state: "held" });
+    return true;
+  }
+
   fixed(path, kind) {
     this.reset();
     this.path = path;
@@ -66,6 +74,8 @@ export class ChatReader {
       return was !== this.state;
     }
     if (path === this.path && kind === this.kind) { this.pid = pid; return false; }
+    // A log under a data hold (the log script answered "held"): not read again.
+    if (path === this.heldPath) { const was = this.state; this.kind = kind; this.pid = pid; this.state = "held"; return was !== "held"; }
     this.reset();
     this.path = path;
     this.kind = kind;
@@ -110,6 +120,7 @@ export class ChatReader {
     if (this.start === null) {
       const r = await this.log(["page", path, "999999999999999", String(PAGE)]);
       if (path !== this.path) return false;
+      if (String(r.stdout).startsWith("held")) return this.held(path);
       if (String(r.stdout).startsWith("missing")) { this.path = null; this.state = "missing"; return true; }
       const { head, records: recs } = records(r.stdout);
       if (head[0] !== "P") return false;
@@ -122,6 +133,7 @@ export class ChatReader {
     }
     const r = await this.log(["tail", path, String(this.end)]);
     if (path !== this.path) return false;
+    if (String(r.stdout).startsWith("held")) return this.held(path);
     if (String(r.stdout).startsWith("missing")) { this.path = null; this.state = "missing"; return true; }
     const { head, records: recs } = records(r.stdout);
     if (head[0] !== "T") return false;
